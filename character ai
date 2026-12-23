@@ -1,0 +1,250 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Roleplay Studio</title>
+  <style>
+    :root { --bg: #121214; --panel: #1e1e24; --accent: #6c5ce7; --text: #f1f1f4; --muted: #a0a0ab; }
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body { margin: 0; background: var(--bg); color: var(--text); display: flex; flex-direction: column; height: 100dvh; }
+    header { background: var(--panel); padding: 12px 16px; display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #2e2e36; }
+    header h1 { font-size: 1.1rem; margin: 0; }
+    button { background: var(--accent); color: white; border: none; padding: 8px 12px; border-radius: 8px; cursor: pointer; font-weight: 600; }
+    button.secondary { background: #2e2e36; }
+    button.danger { background: #d63031; }
+    .tabs { display: flex; background: var(--panel); border-bottom: 1px solid #2e2e36; }
+    .tab { flex: 1; padding: 10px; text-align: center; cursor: pointer; color: var(--muted); font-weight: 600; }
+    .tab.active { color: var(--text); border-bottom: 2px solid var(--accent); }
+    .view { display: none; flex: 1; overflow-y: auto; padding: 16px; flex-direction: column; gap: 12px; }
+    .view.active { display: flex; }
+    input, textarea { width: 100%; padding: 10px; border-radius: 8px; border: 1px solid #333; background: #18181c; color: var(--text); font-size: 0.95rem; }
+    .card { background: var(--panel); padding: 12px; border-radius: 10px; display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+    #chat-box { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; padding-bottom: 10px; }
+    .msg { max-width: 82%; padding: 10px 14px; border-radius: 14px; line-height: 1.4; font-size: 0.95rem; white-space: pre-wrap; }
+    .msg.user { background: var(--accent); align-self: flex-end; border-bottom-right-radius: 4px; }
+    .msg.bot { background: var(--panel); align-self: flex-start; border-bottom-left-radius: 4px; }
+    .msg-sender { font-size: 0.75rem; font-weight: bold; color: #a29bfe; margin-bottom: 4px; }
+    .chat-controls { display: flex; gap: 8px; padding-top: 8px; border-top: 1px solid #2e2e36; }
+    .group-bar { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 6px; align-items: center; }
+    .chip { background: #2e2e36; padding: 6px 12px; border-radius: 16px; font-size: 0.85rem; white-space: nowrap; cursor: pointer; }
+    .chip.selected { background: var(--accent); }
+    .chip.add-btn { background: #2e2e36; border: 1px dashed var(--accent); color: #a29bfe; font-weight: bold; font-size: 1rem; padding: 4px 12px; }
+    
+    /* Modal Styles */
+    .modal-backdrop { display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.75); align-items: center; justify-content: center; padding: 16px; z-index: 100; }
+    .modal-backdrop.open { display: flex; }
+    .modal { background: var(--panel); padding: 18px; border-radius: 12px; width: 100%; max-width: 420px; display: flex; flex-direction: column; gap: 12px; border: 1px solid #333; }
+    .modal-header { display: flex; justify-content: space-between; align-items: center; }
+  </style>
+</head>
+<body>
+
+<header>
+  <h1>Roleplay Studio</h1>
+  <button class="secondary" onclick="setApiKey()">API Key</button>
+</header>
+
+<div class="tabs">
+  <div class="tab active" onclick="switchTab('chat')">Chat Room</div>
+  <div class="tab" onclick="switchTab('chars')">Characters</div>
+</div>
+
+<!-- CHAT VIEW -->
+<div id="view-chat" class="view active">
+  <div>
+    <label style="font-size:0.8rem; color:var(--muted);">Active characters (tap to toggle, tap + to create):</label>
+    <div id="active-chars" class="group-bar" style="margin-top:6px;"></div>
+  </div>
+  <div id="chat-box"></div>
+  <div style="display:flex; gap:6px;">
+    <button class="secondary" style="flex:1;" onclick="triggerNextTurn()">+ Let Character Speak</button>
+    <button class="danger" onclick="clearChat()">Clear</button>
+  </div>
+  <div class="chat-controls">
+    <input id="user-input" placeholder="Say something or *do an action*..." onkeydown="if(event.key==='Enter') sendMessage()" />
+    <button onclick="sendMessage()">Send</button>
+  </div>
+</div>
+
+<!-- CHARACTERS VIEW -->
+<div id="view-chars" class="view">
+  <div style="display:flex; justify-content:space-between; align-items:center;">
+    <strong>Your Characters</strong>
+    <button onclick="openModal()" style="font-size:1.1rem; padding:4px 12px;">+</button>
+  </div>
+  <div id="char-list" style="display:flex; flex-direction:column; gap:8px;"></div>
+</div>
+
+<!-- CREATE CHARACTER MODAL -->
+<div id="char-modal" class="modal-backdrop" onclick="if(event.target===this) closeModal()">
+  <div class="modal">
+    <div class="modal-header">
+      <strong>+ Create Character</strong>
+      <button class="secondary" style="padding:4px 10px;" onclick="closeModal()">✕</button>
+    </div>
+    <input id="char-name" placeholder="Name (e.g., Captain Jack)" />
+    <textarea id="char-persona" rows="4" placeholder="Personality, speaking style, backstory, and rules..."></textarea>
+    <button onclick="addCharacter()">Save Character</button>
+  </div>
+</div>
+
+<script>
+  let apiKey = localStorage.getItem("gemini_api_key") || "";
+  
+  const defaultCharacters = [
+    { id: "1", name: "Detective Vance", persona: "Cynical 1940s noir detective who speaks in gritty metaphors, notices every tiny clue, and narrates brief *actions* in asterisks." },
+    { id: "2", name: "Lady Evelina", persona: "Dramatic, sharp-tongued royal noblewoman from a fantasy court who treats every minor inconvenience like high treason. Uses *actions*." },
+    { id: "3", name: "Chef Marco", persona: "Passionate, loud Italian chef who judges everyone's life choices through cooking analogies and gets easily flustered. Uses *actions*." }
+  ];
+
+  let characters = JSON.parse(localStorage.getItem("rp_chars_v2")) || defaultCharacters;
+  let activeIds = JSON.parse(localStorage.getItem("rp_active_v2")) || ["1", "2"];
+  let messages = JSON.parse(localStorage.getItem("rp_msgs_v2")) || [];
+
+  function saveState() {
+    localStorage.setItem("rp_chars_v2", JSON.stringify(characters));
+    localStorage.setItem("rp_active_v2", JSON.stringify(activeIds));
+    localStorage.setItem("rp_msgs_v2", JSON.stringify(messages));
+  }
+
+  function setApiKey() {
+    const key = prompt("Enter your free Gemini API Key (from Google AI Studio):", apiKey);
+    if (key !== null) {
+      apiKey = key.trim();
+      localStorage.setItem("gemini_api_key", apiKey);
+    }
+  }
+
+  function openModal() {
+    document.getElementById("char-modal").classList.add("open");
+    document.getElementById("char-name").focus();
+  }
+
+  function closeModal() {
+    document.getElementById("char-modal").classList.remove("open");
+  }
+
+  function switchTab(tab) {
+    document.querySelectorAll(".tab").forEach((t, i) => t.classList.toggle("active", (tab === "chat" && i === 0) || (tab === "chars" && i === 1)));
+    document.getElementById("view-chat").classList.toggle("active", tab === "chat");
+    document.getElementById("view-chars").classList.toggle("active", tab === "chars");
+    renderAll();
+  }
+
+  function addCharacter() {
+    const name = document.getElementById("char-name").value.trim();
+    const persona = document.getElementById("char-persona").value.trim();
+    if (!name || !persona) return alert("Please enter both a name and personality.");
+    const id = Date.now().toString();
+    characters.push({ id, name, persona });
+    activeIds.push(id);
+    document.getElementById("char-name").value = "";
+    document.getElementById("char-persona").value = "";
+    saveState();
+    closeModal();
+    renderAll();
+  }
+
+  function deleteCharacter(id) {
+    characters = characters.filter(c => c.id !== id);
+    activeIds = activeIds.filter(aid => aid !== id);
+    saveState();
+    renderAll();
+  }
+
+  function toggleActive(id) {
+    if (activeIds.includes(id)) activeIds = activeIds.filter(aid => aid !== id);
+    else activeIds.push(id);
+    saveState();
+    renderAll();
+  }
+
+  function clearChat() {
+    messages = [];
+    saveState();
+    renderChat();
+  }
+
+  function renderAll() {
+    const activeBar = document.getElementById("active-chars");
+    const chipsHtml = characters.map(c =>
+      `<div class="chip ${activeIds.includes(c.id) ? 'selected' : ''}" onclick="toggleActive('${c.id}')">${c.name}</div>`
+    ).join("");
+    activeBar.innerHTML = chipsHtml + `<div class="chip add-btn" onclick="openModal()" title="Create Character">+</div>`;
+
+    const charList = document.getElementById("char-list");
+    charList.innerHTML = characters.map(c => `
+      <div class="card">
+        <div><strong>${c.name}</strong><div style="font-size:0.8rem; color:var(--muted); margin-top:4px;">${c.persona}</div></div>
+        <button class="danger" onclick="deleteCharacter('${c.id}')">Delete</button>
+      </div>
+    `).join("");
+
+    renderChat();
+  }
+
+  function renderChat() {
+    const box = document.getElementById("chat-box");
+    box.innerHTML = messages.map(m => `
+      <div class="msg ${m.sender === 'You' ? 'user' : 'bot'}">
+        ${m.sender !== 'You' ? `<div class="msg-sender">${m.sender}</div>` : ''}
+        ${m.text}
+      </div>
+    `).join("");
+    box.scrollTop = box.scrollHeight;
+  }
+
+  async function sendMessage() {
+    const input = document.getElementById("user-input");
+    const text = input.value.trim();
+    if (!text) return;
+    if (!apiKey) return setApiKey();
+
+    messages.push({ sender: "You", text });
+    input.value = "";
+    saveState();
+    renderChat();
+    await triggerNextTurn();
+  }
+
+  async function triggerNextTurn() {
+    if (!apiKey) return setApiKey();
+    const roomChars = characters.filter(c => activeIds.includes(c.id));
+    if (roomChars.length === 0) return alert("Select at least one character at the top!");
+
+const lastBot = [...messages].reverse().find(m => m.sender !== "You");
+let speaker = roomChars[0];
+if (roomChars.length > 1) {
+const candidates = lastBot ? roomChars.filter(c => c.name !== lastBot.sender) : roomChars;
+speaker = candidates[Math.floor(Math.random() * candidates.length)];
+}
+const otherNames = roomChars.filter(c => c.id !== speaker.id).map(c => c.name).join(", ");
+const systemPrompt = You are roleplaying as ${speaker.name}. Persona: ${speaker.persona}. ${otherNames ? You are in a group chat with the User and: ${otherNames}. Interact with both the User and other characters naturally. : ''} Stay strictly in character. Write only ${speaker.name}'s reply (do not prefix your message with your own name). Keep responses 1-4 sentences.;
+const transcript = messages.slice(-15).map(m => ${m.sender}: ${m.text}).join("\n");
+const promptText = transcript ? Conversation so far:\n${transcript}\n\n${speaker.name}: : Start the conversation in character as ${speaker.name}.;
+messages.push({ sender: speaker.name, text: "..." });
+renderChat();
+try {
+const res = await fetch(https://googleapis.com{apiKey}, {
+method: "POST",
+headers: { "Content-Type": "application/json" },
+body: JSON.stringify({
+system_instruction: { parts: [{ text: systemPrompt }] },
+contents: [{ parts: [{ text: promptText }] }],
+generationConfig: { temperature: 0.9 }
+})
+});
+const data = await res.json();
+messages.pop();
+if (data.error) throw new Error(data.error.message);
+const reply = data.candidates[0].content.parts[0].text.trim();
+messages.push({ sender: speaker.name, text: reply });
+} catch (err) {
+messages.pop();
+messages.push({ sender: "System", text: "Error: " + err.message });
+}
+saveState();
+renderChat();
+}
+renderAll();
